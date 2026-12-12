@@ -6,10 +6,15 @@ Bạn là agent tiếp quản repo này. File này và nhật ký là bộ nhớ
 ## Thứ tự đọc bắt buộc
 
 1. File này (`AGENTS.md`) — luật vận hành, điều cấm, cách kiểm chứng.
-2. `docs/nhat-ky-phat-trien.md` — đã làm gì, vì sao, đang ở đâu, bước tiếp theo.
+2. `TASK.md` — trạng thái công việc hiện tại: đang làm/bị chặn, đang chờ
+   theo ưu tiên, đã xong kèm bằng chứng. Đây là nơi biết làm gì tiếp theo.
+3. `docs/nhat-ky-phat-trien.md` — đã làm gì, vì sao, quyết định cũ.
    Đọc mục mới nhất trước, rồi lùi dần nếu cần bối cảnh.
-3. `README.md` — kiến trúc, luồng bán, biến môi trường (chỉ tên, không giá trị).
-4. Code của khu vực sắp sửa. Đừng sửa theo mô tả trong nhật ký mà không đọc code thật.
+4. `README.md` — kiến trúc, luồng bán, biến môi trường (chỉ tên, không giá trị).
+5. Code của khu vực sắp sửa. Đừng sửa theo mô tả trong nhật ký mà không đọc code thật.
+
+Sau mỗi đợt việc: cập nhật cả `TASK.md` (trạng thái) và nhật ký (lý do +
+kiểm chứng) trong cùng lần push với code.
 
 ## Dự án là gì
 
