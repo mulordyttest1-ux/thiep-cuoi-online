@@ -9,13 +9,12 @@ Cập nhật lần cuối: 12/12/2026.
 
 ## Đang làm / bị chặn
 
-- [ ] **Push đợt P0 lên `main` đúng một lần** để Vercel deploy production.
-  Code đã xong và kiểm chứng ở local (xem Đã xong). Bị chặn duy nhất:
-  máy làm việc chưa đăng nhập GitHub. Chủ repo tự cấp quyền đăng nhập
-  (`gh auth login` device flow, tài khoản `mulordyttest1-ux`), sau đó agent
-  push một lần, chờ Vercel deploy, kiểm tra https://chung-doi.vercel.app
-  (trang khách demo + API `id=demo` trả ok), rồi ghi kết quả vào nhật ký
-  và chuyển mục này xuống Đã xong.
+- [ ] **Chờ chủ repo test P0 trên điện thoại thật** (link khách thật hoặc
+  demo): chỗ nào phải nghĩ/phải đoán/thừa thao tác là danh sách sửa đợt
+  sau. Không tự sửa tiếp trước khi có phản hồi này, trừ lỗi chặn luồng.
+  Lưu ý: bản sửa `TASK.md`/nhật ký ghi nhận deploy này là commit local,
+  chưa push — đi cùng lần push kế tiếp để không tốn lượt deploy Vercel
+  chỉ cho tài liệu. Trên GitHub, `TASK.md` vẫn còn ghi "chưa push".
 
 ## Đang chờ (theo thứ tự ưu tiên)
 
@@ -40,8 +39,10 @@ Cập nhật lần cuối: 12/12/2026.
   link khách bằng link sửa, giới hạn tốc độ API + chặn body >4MB
   (`src/middleware.ts`). Kiểm chứng local: typecheck sạch, build thành
   công, lint không lỗi mới, 28/28 test API/phá hoại đạt, chụp 7 màn hình
-  điện thoại 390×844. Chưa push (xem Đang làm). Chi tiết:
-  `docs/nhat-ky-phat-trien.md` mục 12/12/2026.
+  điện thoại 390×844. Đã push đúng một lần lên `main` 12/12/2026,
+  Vercel deploy production xong; kiểm tra bản thật: trang chủ 200,
+  `/khach/demo` 200, API `id=demo` trả `ok:true`, dữ liệu demo nguyên.
+  Chi tiết: `docs/nhat-ky-phat-trien.md` mục 12/12/2026.
 - [x] 12/12/2026 — `AGENTS.md` + `TASK.md` + nhật ký trong repo để agent
   tiếp quản tự biết đọc gì, làm gì tiếp.
 

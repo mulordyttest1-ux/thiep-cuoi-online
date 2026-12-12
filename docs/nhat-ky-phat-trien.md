@@ -4,6 +4,31 @@
 lên trên cùng theo mẫu trong `AGENTS.md`: vấn đề, đã làm (file + lý do), kiểm
 chứng, chưa làm/rủi ro, bước tiếp theo. Không ghi bí mật hay dữ liệu khách thật.
 
+## 12/12/2026 — P0 đã deploy production, chờ test điện thoại thật
+
+**Vấn đề:** mục P0 dưới đây ghi "chưa push" vì lúc viết code máy chưa
+đăng nhập GitHub; trạng thái đó hết đúng ngay sau khi deploy, để nguyên
+sẽ làm agent sau tưởng việc còn bị chặn.
+
+**Đã làm:** chủ repo cấp quyền GitHub, đợt P0 đã push đúng một lần lên
+`main`, Vercel deploy production. Bản sửa `TASK.md` + mục nhật ký này
+là commit local chưa push, đi cùng lần push kế tiếp — không tốn lượt
+deploy chỉ cho tài liệu (luật trong `AGENTS.md`). Trên GitHub,
+`TASK.md` tạm thời vẫn ghi "chưa push".
+
+**Kiểm chứng:** kiểm tra bản thật 12/12/2026 sau deploy: trang chủ
+200, `/khach/demo` 200, API `id=demo` trả `ok:true` trạng thái duyệt
+in, dữ liệu demo nguyên. Chưa kiểm chứng: thanh toán SePay thật đầu
+tiên, trải nghiệm trên điện thoại thật của khách.
+
+**Chưa làm / rủi ro:** nhạc + RSVP chưa có; chưa đo phễu; chưa có tên
+miền riêng/Cloudflare; Supabase gói free vẫn phụ thuộc keep-alive
+ngoài repo.
+
+**Bước tiếp theo:** chủ repo đi hết luồng trên điện thoại thật, ghi
+chỗ phải nghĩ/phải đoán/thừa thao tác — đó là danh sách sửa đợt sau.
+Agent không tự sửa tiếp trước phản hồi đó, trừ lỗi chặn luồng.
+
 ## 12/12/2026 — P0: luồng thiệp online cho khách trên điện thoại
 
 **Vấn đề:** wizard bán thiệp online (`OnlineDemoWizard`) chỉ nằm trong
