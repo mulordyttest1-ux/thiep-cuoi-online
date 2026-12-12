@@ -5,17 +5,24 @@ import { isAdminRequest, originOf } from "@/lib/server-auth";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/** Tạo link riêng cho 1 khách — CHỈ khi thiệp đã trả tiền (paid_online). Chưa trả tiền thì từ chối: đây là chốt chặn chống xài chùa. */
+/**
+ * Tạo link riêng cho 1 khách — CHỈ khi thiệp đã trả tiền (paid_online).
+ * Chưa trả tiền thì từ chối: đây là chốt chặn chống xài chùa.
+ * Ai gọi được: Thiết kế (token admin, như cũ) HOẶC chính khách của thiệp
+ * này bằng link sửa của họ (editToken trong body) — để khách tự dán danh
+ * sách và tự tạo link gửi khách, không cần chờ Thiết kế.
+ */
 export async function POST(req: Request, { params }: { params: { id: string } }) {
-  if (!isAdminRequest(req)) {
-    return NextResponse.json({ ok: false, error: "Cần token admin (THIEP_ADMIN_TOKEN)." }, { status: 401 });
-  }
   const id = decodeURIComponent(params.id);
-  const body = (await req.json().catch(() => ({}))) as { guestName?: string };
+  const body = (await req.json().catch(() => ({}))) as { guestName?: string; token?: string };
   const guestName = (body.guestName ?? "").trim();
-  if (!guestName) return NextResponse.json({ ok: false, error: "Thiếu tên khách." }, { status: 400 });
+  if (!guestName || guestName.length > 80) return NextResponse.json({ ok: false, error: "Tên khách không hợp lệ." }, { status: 400 });
   const rec = await getInvitation(id);
   if (!rec) return NextResponse.json({ ok: false, error: "Không tìm thấy thiệp." }, { status: 404 });
+  const isOwner = Boolean(body.token) && body.token === rec.editToken;
+  if (!isAdminRequest(req) && !isOwner) {
+    return NextResponse.json({ ok: false, error: "Link không đúng." }, { status: 401 });
+  }
   if (rec.status !== "paid_online") {
     return NextResponse.json({
       ok: false,
