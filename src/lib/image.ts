@@ -14,6 +14,15 @@
  * Hướng ảnh (EXIF orientation) được giữ đúng bằng createImageBitmap
  * với imageOrientation 'from-image', có fallback sang <img>.
  *
+ * Cắt ảnh tránh mất mặt (face-safe crop): khi chỗ gọi truyền
+ * `targetAspectRatio` (rộng/cao, vd 4/5 cho khung dọc), ảnh được cắt về
+ * đúng tỉ lệ đó trước khi nén. Ưu tiên nhận diện khuôn mặt bằng
+ * FaceDetector có sẵn của trình duyệt (feature-detect, bọc try/catch,
+ * có trần thời gian) để khung cắt ôm quanh mặt; không có/không thấy mặt
+ * thì lệch khung lên 1/3 trên — nơi mặt người thường nằm trong ảnh cưới.
+ * Không truyền tỉ lệ thì giữ nguyên toàn khung như trước (tương thích
+ * mọi chỗ gọi cũ).
+ *
  * Hàm không bao giờ làm hỏng luồng tải lên vì lỗi xử lý ảnh: lỗi thì
  * fallback về data URL gốc của file. Chỉ khi bản thân file không đọc
  * được thì mới throw để chỗ gọi hiện thông báo lỗi như cũ.
@@ -68,7 +77,97 @@ async function decodeImage(file: File): Promise<DecodedImage> {
   }
 }
 
-export async function compressImage(file: File): Promise<string> {
+
+export interface CompressImageOptions {
+  /** Tỉ lệ khung đích (rộng/cao). Bỏ trống = giữ nguyên toàn khung. */
+  targetAspectRatio?: number;
+  /** Cạnh dài nhất tối đa (px). Mặc định 1600 như trước. */
+  maxEdgePx?: number;
+}
+
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface FaceBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+
+/**
+ * Khung cắt về `targetAspectRatio` mà không cắt mất mặt: có hộp mặt thì
+ * căn khung quanh tâm vùng mặt (gộp mọi mặt); không có thì căn ngang
+ * giữa + lệch dọc lên 1/3 trên cho khung dọc, giữa cho khung ngang.
+ * Hàm thuần, không đụng DOM — kiểm chứng được bằng số.
+ */
+export function computeFaceSafeCropRect(
+  srcWidth: number,
+  srcHeight: number,
+  targetAspectRatio: number,
+  faces: FaceBox[] = []
+): CropRect {
+  const srcRatio = srcWidth / srcHeight;
+  let cropW = srcWidth;
+  let cropH = srcHeight;
+  if (srcRatio > targetAspectRatio) cropW = Math.round(srcHeight * targetAspectRatio);
+  else cropH = Math.round(srcWidth / targetAspectRatio);
+  cropW = clamp(cropW, 1, srcWidth);
+  cropH = clamp(cropH, 1, srcHeight);
+
+  let centerX = srcWidth / 2;
+  // Khung dọc (portrait-ish): mặt thường ở 1/3 trên; khung ngang: giữa.
+  let centerY = targetAspectRatio < 1 ? srcHeight / 3 : srcHeight / 2;
+  const valid = faces.filter((f) => f.width > 0 && f.height > 0);
+  if (valid.length > 0) {
+    const x0 = Math.min(...valid.map((f) => f.x));
+    const y0 = Math.min(...valid.map((f) => f.y));
+    const x1 = Math.max(...valid.map((f) => f.x + f.width));
+    const y1 = Math.max(...valid.map((f) => f.y + f.height));
+    centerX = (x0 + x1) / 2;
+    centerY = (y0 + y1) / 2;
+  }
+  return {
+    x: Math.round(clamp(centerX - cropW / 2, 0, srcWidth - cropW)),
+    y: Math.round(clamp(centerY - cropH / 2, 0, srcHeight - cropH)),
+    width: cropW,
+    height: cropH,
+  };
+}
+
+type FaceDetectorLike = {
+  detect: (source: ImageBitmap | HTMLImageElement) => Promise<
+    Array<{ boundingBox?: { x: number; y: number; width: number; height: number } }>
+  >;
+};
+
+/** Nhận diện mặt bằng API có sẵn của trình duyệt nếu có; mọi lỗi/timeout
+ *  đều trả [] để rơi về lệch 1/3 trên — không bao giờ chặn tải ảnh. */
+async function detectFaces(decoded: DecodedImage): Promise<FaceBox[]> {
+  try {
+    const ctor = (window as unknown as { FaceDetector?: new () => FaceDetectorLike }).FaceDetector;
+    const source = decoded.bitmap ?? decoded.img;
+    if (!ctor || !source) return [];
+    const detector = new ctor();
+    const found = await Promise.race([
+      detector.detect(source),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 1500)),
+    ]);
+    return (found ?? [])
+      .map((f) => f.boundingBox)
+      .filter((b): b is FaceBox => Boolean(b && b.width > 0 && b.height > 0));
+  } catch {
+    return [];
+  }
+}
+
+export async function compressImage(file: File, options: CompressImageOptions = {}): Promise<string> {
   try {
     const type = (file.type || "").toLowerCase();
     const isJpeg = type === "image/jpeg" || type === "image/jpg";
@@ -78,9 +177,15 @@ export async function compressImage(file: File): Promise<string> {
     if (!isJpeg && !isPng && !isWebp) return readAsDataURL(file);
 
     const decoded = await decodeImage(file);
-    const scale = Math.min(1, MAX_EDGE_PX / Math.max(decoded.width, decoded.height));
-    const outWidth = Math.max(1, Math.round(decoded.width * scale));
-    const outHeight = Math.max(1, Math.round(decoded.height * scale));
+    const ratio = options.targetAspectRatio;
+    const crop: CropRect =
+      ratio && ratio > 0
+        ? computeFaceSafeCropRect(decoded.width, decoded.height, ratio, await detectFaces(decoded))
+        : { x: 0, y: 0, width: decoded.width, height: decoded.height };
+    const maxEdge = options.maxEdgePx && options.maxEdgePx > 0 ? options.maxEdgePx : MAX_EDGE_PX;
+    const scale = Math.min(1, maxEdge / Math.max(crop.width, crop.height));
+    const outWidth = Math.max(1, Math.round(crop.width * scale));
+    const outHeight = Math.max(1, Math.round(crop.height * scale));
 
     const canvas = document.createElement("canvas");
     canvas.width = outWidth;
@@ -88,10 +193,10 @@ export async function compressImage(file: File): Promise<string> {
     const ctx = canvas.getContext("2d");
     if (!ctx) return readAsDataURL(file);
     if (decoded.bitmap) {
-      ctx.drawImage(decoded.bitmap, 0, 0, outWidth, outHeight);
+      ctx.drawImage(decoded.bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, outWidth, outHeight);
       decoded.bitmap.close();
     } else if (decoded.img) {
-      ctx.drawImage(decoded.img, 0, 0, outWidth, outHeight);
+      ctx.drawImage(decoded.img, crop.x, crop.y, crop.width, crop.height, 0, 0, outWidth, outHeight);
     }
 
     // PNG/WebP giữ nguyên định dạng (giữ nền trong suốt); JPEG xuất

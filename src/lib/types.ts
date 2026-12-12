@@ -95,6 +95,12 @@ export interface InvitationData {
   // chủ merge object).
   hiddenBlocks?: string[];
   shownBlocks?: string[];
+  // Thiệp online: nhạc nền khách chọn từ danh sách ngắn (src/lib/music.ts).
+  // Trống/thiếu = không nhạc. Chỉ online, không đụng in/ghost text.
+  musicId?: string;
+  // Xác nhận tham dự trên thiệp online. Thiếu = bật (mặc định đúng sẵn);
+  // chỉ khi khách chủ động tắt mới là false.
+  rsvpEnabled?: boolean;
 }
 
 export interface Guest {
@@ -153,6 +159,8 @@ export function defaultInvitation(templateId = "minimal-do-do"): InvitationData 
     bankCode: "",
     accountNumber: "",
     accountName: "",
+    musicId: "",
+    rsvpEnabled: true,
     scheduleText: "10:30 - Đón khách\n11:00 - Lễ thành hôn\n12:00 - Tiệc mừng\n14:00 - Chụp ảnh lưu niệm",
   };
 }
@@ -198,6 +206,8 @@ export function emptyInvitation(templateId = "minimal-do-do"): InvitationData {
     accountNumber: "",
     accountName: "",
     scheduleText: "",
+    musicId: "",
+    rsvpEnabled: true,
   };
 }
 

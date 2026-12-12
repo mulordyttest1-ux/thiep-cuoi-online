@@ -27,6 +27,8 @@ const ONLINE_FIELDS = [
   "accountName",
   "hiddenBlocks",
   "shownBlocks",
+  "musicId",
+  "rsvpEnabled",
 ] as const;
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
@@ -51,6 +53,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       bankCode: 16,
       accountNumber: 32,
       accountName: 80,
+      musicId: 64,
     };
     const patch: Partial<InvitationData> = {};
     for (const field of ONLINE_FIELDS) {
@@ -59,6 +62,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         const value = body.patch[field];
         if (field === "hiddenBlocks" || field === "shownBlocks") {
           if (!Array.isArray(value) || value.length > 20 || value.some((v) => typeof v !== "string" || v.length > 32)) {
+            return NextResponse.json({ ok: false, error: "Dữ liệu không hợp lệ." }, { status: 400 });
+          }
+        } else if (field === "rsvpEnabled") {
+          if (typeof value !== "boolean") {
             return NextResponse.json({ ok: false, error: "Dữ liệu không hợp lệ." }, { status: 400 });
           }
         } else if (typeof value !== "string" || value.length > (MAX_LEN[field] ?? 2000)) {

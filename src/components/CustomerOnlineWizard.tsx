@@ -31,6 +31,43 @@ import { BLOCKS, blockAppliesTo, hasBlockContent, isBlockVisible, toggleBlockPat
 import { ONLINE_PRICE_VND, formatVnd } from "@/lib/payment";
 import { copyText, encodeShare } from "@/lib/store";
 import { compressImage } from "@/lib/image";
+import { MUSIC_TRACKS, getMusicTrack, isMusicPlayable } from "@/lib/music";
+
+/** Các bước phễu khách (đo bỏ cuộc từng bước). "payment" do máy chủ ghi
+ *  khi nhận tiền, phía khách không bắn bước đó. */
+export type FunnelStep =
+  | "open_link"
+  | "print_lock"
+  | "see_offer"
+  | "choose_template"
+  | "add_photos"
+  | "create_guest_links"
+  | "first_guest_sent";
+
+/** Bắn sự kiện phễu kiểu bắn-rồi-quên: lỗi mạng/máy chủ đều im lặng,
+ *  không bao giờ chặn hay làm chậm việc khách đang làm. Chỉ bắn khi có
+ *  link sửa của chính khách (editToken). */
+export function trackFunnelEvent(invitationId: string, editToken: string | null, step: FunnelStep) {
+  if (!editToken) return;
+  try {
+    void fetch(`/api/invitations/${encodeURIComponent(invitationId)}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ step, t: editToken }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Im lặng tuyệt đối.
+  }
+}
+
+type RsvpSummary = {
+  yes: number;
+  no: number;
+  maybe: number;
+  totalGuests: number;
+  rows: { name: string; label: string; count: number }[];
+};
 
 const FEATURED_IDS = ["song-phung-do", "nhat-binh-do", "minimal-do-do", "song-hy-do", "hoa-moc", "cam-thach-vang"];
 
@@ -106,6 +143,47 @@ export default function CustomerOnlineWizard({
   const [photoLater, setPhotoLater] = useState(false);
   const [qrOn, setQrOn] = useState(Boolean(data.bankCode && data.accountNumber));
   const fileRef = useRef<HTMLInputElement>(null);
+  const offerRef = useRef<HTMLElement>(null);
+  const firedSteps = useRef<Set<FunnelStep>>(new Set());
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [previewId, setPreviewId] = useState("");
+  const [rsvp, setRsvp] = useState<RsvpSummary | null>(null);
+  const rsvpFetched = useRef(false);
+
+  /** Mỗi bước phễu chỉ bắn một lần trong một lần mở trang. */
+  const trackOnce = (step: FunnelStep) => {
+    if (firedSteps.current.has(step)) return;
+    firedSteps.current.add(step);
+    trackFunnelEvent(invitationId, editToken, step);
+  };
+
+  // Thẻ ưu đãi lần đầu lọt vào màn hình = khách đã thấy ưu đãi.
+  useEffect(() => {
+    const el = offerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          trackOnce("see_offer");
+          io.disconnect();
+        }
+      },
+      { threshold: 0.35 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Tắt nhạc nghe thử khi đóng luồng / rời trang.
+  useEffect(
+    () => () => {
+      if (audioTimer.current) clearTimeout(audioTimer.current);
+      audioRef.current?.pause();
+    },
+    []
+  );
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPatch = useRef<Partial<InvitationData>>({});
 
@@ -270,6 +348,7 @@ export default function CustomerOnlineWizard({
       }
     }
     setGuestLinks(next);
+    if (Object.keys(next).length > Object.keys(guestLinks).length) trackOnce("create_guest_links");
     setGuestBusy(false);
     setNotice(
       failed === 0
@@ -299,10 +378,80 @@ export default function CustomerOnlineWizard({
   const onUpload = (file: File | undefined) => {
     if (!file) return;
     setPhotoLater(false);
-    compressImage(file)
-      .then((url) => patch({ photoUrl: url }))
+    // Khung dọc 4:5, cắt tránh mất mặt (xem src/lib/image.ts).
+    compressImage(file, { targetAspectRatio: 4 / 5 })
+      .then((url) => {
+        patch({ photoUrl: url });
+        trackOnce("add_photos");
+      })
       .catch(() => setNotice("Chưa đọc được ảnh này. Bạn thử ảnh khác nhé."));
   };
+
+  /** Nghe thử 5 giây rồi tự tắt; bấm lại để tắt ngay. */
+  const togglePreview = (trackId: string) => {
+    const track = getMusicTrack(trackId);
+    if (!isMusicPlayable(track) || !track) return;
+    if (previewId === trackId) {
+      audioRef.current?.pause();
+      setPreviewId("");
+      return;
+    }
+    try {
+      if (!audioRef.current) audioRef.current = new Audio();
+      audioRef.current.src = track.url;
+      void audioRef.current.play().catch(() => setPreviewId(""));
+      setPreviewId(trackId);
+      if (audioTimer.current) clearTimeout(audioTimer.current);
+      audioTimer.current = setTimeout(() => {
+        audioRef.current?.pause();
+        setPreviewId("");
+      }, 5000);
+    } catch {
+      setPreviewId("");
+    }
+  };
+
+  // Tổng kết khách xác nhận tham dự cho hai bạn (bước cuối). Lỗi/trống
+  // thì ẩn hẳn — không hiện khung rỗng làm khách lo.
+  useEffect(() => {
+    if (!open || step !== 5 || !editToken || rsvpFetched.current) return;
+    rsvpFetched.current = true;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/invitations/${encodeURIComponent(invitationId)}/rsvp?t=${encodeURIComponent(editToken)}`
+        );
+        if (!res.ok) return;
+        const j = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!j || j.ok === false) return;
+        const list = (Array.isArray(j.responses) ? j.responses : Array.isArray(j.rsvps) ? j.rsvps : []) as Record<string, unknown>[];
+        const counts = (j.counts ?? {}) as Record<string, unknown>;
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+        const labelOf = (raw: unknown) => {
+          const v = String(raw ?? "").toLowerCase();
+          if (["yes", "going", "attend", "attending", "di", "đi", "co", "có"].includes(v)) return "Sẽ đi";
+          if (["no", "not_going", "decline", "declined", "khong", "không"].includes(v)) return "Không đi được";
+          return "Chưa chắc";
+        };
+        const rows = list.map((r) => ({
+          name: String(r.guestName ?? r.name ?? "Khách mời"),
+          label: labelOf(r.status ?? r.attending ?? r.answer),
+          count: Math.max(1, num(r.count) || num(r.guests) || num(r.partySize) || 1),
+        }));
+        const yes = num(counts.yes) || rows.filter((r) => r.label === "Sẽ đi").length;
+        const no = num(counts.no) || rows.filter((r) => r.label === "Không đi được").length;
+        const maybe = num(counts.maybe) || rows.filter((r) => r.label === "Chưa chắc").length;
+        const totalGuests =
+          num(counts.totalGuests) ||
+          rows.filter((r) => r.label === "Sẽ đi").reduce((sum, r) => sum + r.count, 0);
+        if (yes + no + maybe === 0 && rows.length === 0) return;
+        setRsvp({ yes, no, maybe, totalGuests, rows });
+      } catch {
+        // Ẩn nhẹ nhàng.
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, step]);
 
   const names = [data.groomName, data.brideName].filter(Boolean).join(" & ") || "Hai bạn";
   const dateText = data.date ? formatDateVi(data.date) : "";
@@ -311,7 +460,10 @@ export default function CustomerOnlineWizard({
     setNotice("");
     setCopied("");
     // Chưa chọn ảnh và không chọn "bổ sung sau": dùng bộ ảnh mẫu đẹp sẵn.
-    if (step === 1 && !data.photoUrl && !photoLater) patch({ photoUrl: PRESET_PHOTOS[0].url });
+    if (step === 1 && !data.photoUrl && !photoLater) {
+      patch({ photoUrl: PRESET_PHOTOS[0].url });
+      trackOnce("add_photos");
+    }
     setStep((s) => Math.min(s + 1, STEP_LABELS.length - 1));
   };
   const back = () => {
@@ -349,6 +501,7 @@ export default function CustomerOnlineWizard({
     <>
       {/* Thẻ mời mở luồng — hiện ngay trong trang khách, dưới phần duyệt in. */}
       <section
+        ref={offerRef}
         className="mt-6 overflow-hidden rounded-3xl bg-gradient-to-br from-[#7a1f2b] to-[#a33b32] p-5 text-white shadow-sm"
         aria-label="Thiệp online của hai bạn"
       >
@@ -419,7 +572,10 @@ export default function CustomerOnlineWizard({
                         <button
                           key={t.id}
                           type="button"
-                          onClick={() => patch({ templateId: t.id })}
+                          onClick={() => {
+                            patch({ templateId: t.id });
+                            trackOnce("choose_template");
+                          }}
                           aria-pressed={selected}
                           className={`relative min-h-[430px] w-[86%] shrink-0 snap-center overflow-hidden rounded-3xl border-[3px] text-center shadow-lg ${
                             selected ? "border-[#a33b32]" : "border-transparent"
@@ -501,6 +657,7 @@ export default function CustomerOnlineWizard({
                         onClick={() => {
                           setPhotoLater(false);
                           patch({ photoUrl: p.url });
+                          trackOnce("add_photos");
                         }}
                         aria-pressed={data.photoUrl === p.url}
                         className={`overflow-hidden rounded-2xl border-[3px] ${data.photoUrl === p.url ? "border-[#a33b32]" : "border-transparent"}`}
@@ -625,6 +782,82 @@ export default function CustomerOnlineWizard({
                     })}
 
                     <div className="rounded-2xl border-2 border-[#eadfcd] bg-white px-4 py-3.5">
+                      <p className="text-base font-bold text-[#2b2118]">Nhạc nền</p>
+                      <p className="text-sm text-[#6f6050]">Chọn một bản nhạc cho thiệp, hoặc để không nhạc.</p>
+                      <div className="mt-3 space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => patch({ musicId: "" })}
+                          aria-pressed={!data.musicId}
+                          className={`w-full rounded-2xl border-2 px-4 py-3 text-left text-base ${
+                            !data.musicId ? "border-[#a33b32] bg-[#fff4ec]" : "border-[#eadfcd] bg-white"
+                          }`}
+                        >
+                          <strong>Không nhạc</strong>
+                          <span className="block text-sm text-[#6f6050]">Thiệp mở ra yên tĩnh.</span>
+                        </button>
+                        {MUSIC_TRACKS.map((t) => {
+                          const selected = data.musicId === t.id;
+                          const playable = isMusicPlayable(t);
+                          return (
+                            <div
+                              key={t.id}
+                              className={`flex items-center gap-2 rounded-2xl border-2 px-4 py-3 ${
+                                selected ? "border-[#a33b32] bg-[#fff4ec]" : "border-[#eadfcd] bg-white"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => patch({ musicId: t.id })}
+                                aria-pressed={selected}
+                                className="min-w-0 flex-1 text-left text-base"
+                              >
+                                <strong className="block truncate">
+                                  {selected ? "✓ " : ""}🎵 {t.title}
+                                </strong>
+                                <span className="block text-sm text-[#6f6050]">{t.mood}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => togglePreview(t.id)}
+                                disabled={!playable}
+                                aria-label={playable ? `Nghe thử ${t.title}` : `Nghe thử ${t.title} sắp có`}
+                                className="shrink-0 rounded-full border-2 border-[#a33b32] px-3.5 py-1.5 text-sm font-bold text-[#a33b32] disabled:border-[#d8cbb8] disabled:text-[#7a6a58]"
+                              >
+                                {playable ? (previewId === t.id ? "■ Tắt" : "▶ Nghe thử") : "Nghe thử sắp có"}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#eadfcd] bg-white px-4 py-3.5">
+                      <div>
+                        <p className="text-base font-bold text-[#2b2118]">Khách xác nhận tham dự</p>
+                        <p className="text-sm text-[#6f6050]">
+                          Khách bấm “Sẽ đi” ngay trên thiệp, hai bạn xem tổng kết ở bước cuối.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={data.rsvpEnabled !== false}
+                        aria-label="Khách xác nhận tham dự"
+                        onClick={() => patch({ rsvpEnabled: data.rsvpEnabled === false })}
+                        className={`relative h-8 w-[54px] shrink-0 rounded-full transition-colors ${
+                          data.rsvpEnabled !== false ? "bg-[#a33b32]" : "bg-[#d8cbb8]"
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-[3px] h-[26px] w-[26px] rounded-full bg-white transition-all ${
+                            data.rsvpEnabled !== false ? "left-[25px]" : "left-[3px]"
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="rounded-2xl border-2 border-[#eadfcd] bg-white px-4 py-3.5">
                       <div className="flex items-center justify-between gap-3">
                         <div>
                           <p className="text-base font-bold text-[#2b2118]">QR mừng cưới</p>
@@ -742,14 +975,20 @@ export default function CustomerOnlineWizard({
                           <div className="flex shrink-0 gap-2">
                             <button
                               type="button"
-                              onClick={() => copy(guestLinks[name], `link của ${name}`)}
+                              onClick={() => {
+                                trackOnce("first_guest_sent");
+                                void copy(guestLinks[name], `link của ${name}`);
+                              }}
                               className="rounded-full border-2 border-[#a33b32] px-3.5 py-1.5 text-sm font-bold text-[#a33b32]"
                             >
                               Sao chép
                             </button>
                             <button
                               type="button"
-                              onClick={() => shareLink(guestLinks[name], `Thiệp cưới ${names}`)}
+                              onClick={() => {
+                                trackOnce("first_guest_sent");
+                                void shareLink(guestLinks[name], `Thiệp cưới ${names}`);
+                              }}
                               className="rounded-full bg-[#a33b32] px-3.5 py-1.5 text-sm font-bold text-white"
                             >
                               Gửi
@@ -857,6 +1096,43 @@ export default function CustomerOnlineWizard({
                     </div>
                   )}
                 </>
+              )}
+
+              {step === 5 && rsvp && (
+                <section className="mt-5 rounded-3xl border-2 border-[#eadfcd] bg-white p-5" aria-label="Khách xác nhận tham dự">
+                  <h3 className="text-lg font-bold text-[#2b2118]">Khách đã xác nhận</h3>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-center">
+                    <div className="rounded-2xl bg-[#fff4ec] px-3 py-3">
+                      <p className="text-2xl font-black text-[#a33b32]">{rsvp.yes}</p>
+                      <p className="text-sm text-[#6f6050]">Sẽ đi</p>
+                    </div>
+                    <div className="rounded-2xl bg-[#fff4ec] px-3 py-3">
+                      <p className="text-2xl font-black text-[#a33b32]">{rsvp.totalGuests}</p>
+                      <p className="text-sm text-[#6f6050]">Tổng số khách</p>
+                    </div>
+                    <div className="rounded-2xl bg-[#fff4ec] px-3 py-3">
+                      <p className="text-2xl font-black text-[#a33b32]">{rsvp.maybe}</p>
+                      <p className="text-sm text-[#6f6050]">Chưa chắc</p>
+                    </div>
+                    <div className="rounded-2xl bg-[#fff4ec] px-3 py-3">
+                      <p className="text-2xl font-black text-[#a33b32]">{rsvp.no}</p>
+                      <p className="text-sm text-[#6f6050]">Không đi được</p>
+                    </div>
+                  </div>
+                  {rsvp.rows.length > 0 && (
+                    <ul className="mt-3 space-y-1.5">
+                      {rsvp.rows.map((r, i) => (
+                        <li key={`${r.name}-${i}`} className="flex items-center justify-between gap-3 text-base">
+                          <span className="min-w-0 truncate font-semibold text-[#2b2118]">{r.name}</span>
+                          <span className="shrink-0 text-sm text-[#6f6050]">
+                            {r.label}
+                            {r.label === "Sẽ đi" && r.count > 1 ? ` · ${r.count} người` : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
               )}
 
               {notice && (

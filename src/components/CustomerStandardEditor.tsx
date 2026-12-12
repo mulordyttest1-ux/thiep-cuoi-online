@@ -31,7 +31,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, HistoryEntry, ManualListItem } from "@/lib/access";
 import { effectiveCeremonyDate } from "@/lib/cep";
-import { normalizeName, suggestAddress, validateData } from "@/lib/cep-logic";
+import { normalizeName, suggestAddress } from "@/lib/cep-logic";
 import {
   buildManualList,
   customTextDef,
@@ -49,7 +49,8 @@ import {
 } from "@/lib/svg-template";
 import type { InvitationData, StdEditField } from "@/lib/types";
 import PrintFormPreview from "./PrintFormPreview";
-import CustomerOnlineWizard from "./CustomerOnlineWizard";
+import CustomerOnlineWizard, { trackFunnelEvent } from "./CustomerOnlineWizard";
+import { runPrelockChecks } from "@/lib/prelock-checks";
 
 const inputCls = "w-full rounded-xl border px-3 py-2.5 text-base";
 
@@ -244,6 +245,19 @@ export default function CustomerStandardEditor({
   const [manualList, setManualList] = useState<ManualListItem[]>(initialManualList ?? []);
   const [errors, setErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
+
+  // Khách đã xem các nhắc nhở trước chốt chưa (chữ ký của danh sách nhắc
+  // nhở hiện tại — sửa xong một mục thì danh sách đổi, phải xem lại).
+  const [ackWarnings, setAckWarnings] = useState("");
+  const openLinkFired = useRef(false);
+
+  // Phễu: khách mở link sửa (chỉ khi có link máy chủ của chính khách).
+  useEffect(() => {
+    if (openLinkFired.current) return;
+    openLinkFired.current = true;
+    trackFunnelEvent(invitationId, editToken, "open_link");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [chat, setChat] = useState<ChatMessage[]>(initialChat ?? []);
   const [chatText, setChatText] = useState("");
@@ -456,6 +470,15 @@ export default function CustomerStandardEditor({
   const leSummary = summary(leParts, data.ceremonyTime?.trim() ? data.ceremonyTime : data.time);
   const tiecSummary = summary(tiecParts, data.time);
 
+  /* ---------- kiểm tra nhanh trước chốt ---------- */
+  const prelock = runPrelockChecks(data, Object.values(customTexts));
+  const warningsSignature = prelock.warnings.map((c) => `${c.id}:${c.title}`).join("|");
+  const applyPrelockFix = (patch: Partial<InvitationData>) => {
+    setData((prev) => ({ ...prev, ...patch }));
+    setAckWarnings("");
+    setErrors([]);
+  };
+
   /* ---------- chốt ---------- */
   const onConfirm = async () => {
     // Chuẩn hoá NFC toàn bộ dữ liệu + câu mẫu trước khi chốt: dữ liệu cũ
@@ -469,10 +492,21 @@ export default function CustomerStandardEditor({
     for (const [k, v] of Object.entries(customTextsRef.current)) nfcCustom[k] = v.normalize("NFC");
     setData(nfcData);
     setCustomTexts(nfcCustom);
-    const v = validateData(nfcData);
-    if (!v.ok) {
-      setErrors(v.errors);
+    // Kiểm tra nhanh: thiếu hẳn tên/ngày thì chưa chốt được; còn lại là
+    // nhắc nhở — khách xem xong bấm lại là chốt được như cũ.
+    const pre = runPrelockChecks(nfcData, Object.values(nfcCustom));
+    if (pre.blocking.length > 0) {
+      setErrors(pre.blocking.map((c) => c.title));
       setNotice("");
+      document.getElementById("kiem-tra-nhanh")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const sig = pre.warnings.map((c) => `${c.id}:${c.title}`).join("|");
+    if (pre.warnings.length > 0 && ackWarnings !== sig) {
+      setAckWarnings(sig);
+      setErrors([]);
+      setNotice("Bạn xem nhanh mấy mục nhắc ở trên nhé — ổn rồi thì bấm chốt lại là xong.");
+      document.getElementById("kiem-tra-nhanh")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     setErrors([]);
@@ -512,6 +546,7 @@ export default function CustomerStandardEditor({
         );
       }
       setConfirmed(true);
+      trackFunnelEvent(invitationId, editToken, "print_lock");
     } catch {
       setErrors(["Không chốt được — kiểm tra mạng rồi thử lại."]);
     }
@@ -808,6 +843,54 @@ export default function CustomerStandardEditor({
           hành động gửi; dòng cảnh báo nói rõ chốt xong là khóa, không
           sửa tiếp được. */}
       <div className="mt-6">
+        {!confirmed && (
+          <section
+            id="kiem-tra-nhanh"
+            aria-label="Kiểm tra nhanh trước khi chốt"
+            className="mb-4 rounded-3xl border-2 border-[#eadfcd] bg-white p-4 shadow-sm"
+          >
+            <h2 className="text-base font-bold text-[#7a1f2b]">Kiểm tra nhanh trước khi chốt</h2>
+            {prelock.lunarSummary.length > 0 && (
+              <p className="mt-1 text-sm text-[#5a4a48]">{prelock.lunarSummary.join(" · ")}.</p>
+            )}
+            {prelock.checks.length === 0 ? (
+              <p className="mt-2 rounded-2xl bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">
+                ✓ Tên, ngày giờ, địa điểm đều đã đủ. Bạn chốt được rồi!
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-3">
+                {prelock.checks.map((c) => (
+                  <li key={c.id} className="rounded-2xl bg-[#fdf8f1] px-4 py-3">
+                    <p className="text-base font-semibold text-[#2b2118]">
+                      {c.severity === "blocking" ? "• " : "Nhắc nhẹ: "}
+                      {c.title}
+                    </p>
+                    {c.detail && <p className="mt-0.5 text-sm text-[#6f6050]">{c.detail}</p>}
+                    {c.fixOptions.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {c.fixOptions.map((o) => (
+                          <button
+                            key={o.label}
+                            type="button"
+                            onClick={() => applyPrelockFix(o.patch)}
+                            className="rounded-full border-2 border-[#a33b32] bg-white px-4 py-2 text-sm font-bold text-[#a33b32]"
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {prelock.warnings.length > 0 && prelock.blocking.length === 0 && (
+              <p className="mt-2 text-sm text-[#6f6050]">
+                Mấy mục trên chỉ là nhắc nhẹ — nếu bạn đã chắc chắn thì vẫn chốt như thường được.
+              </p>
+            )}
+          </section>
+        )}
         {!confirmed ? (
           <>
             <p className="mb-2 text-center text-sm text-[#5a4a48]">
@@ -819,7 +902,11 @@ export default function CustomerStandardEditor({
               disabled={confirmBusy}
               className="w-full rounded-full bg-[#7a1f2b] px-5 py-3 font-semibold text-white hover:bg-[#5e1620] disabled:opacity-60"
             >
-              {confirmBusy ? "Đang gửi Thiết kế…" : "Chốt & gửi Thiết kế"}
+              {confirmBusy
+                ? "Đang gửi Thiết kế…"
+                : prelock.warnings.length > 0 && ackWarnings === warningsSignature
+                  ? "Đã xem — vẫn chốt & gửi Thiết kế"
+                  : "Chốt & gửi Thiết kế"}
             </button>
             <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-center text-xs font-medium text-amber-800" role="alert">
               ⚠️ Sau khi chốt, thiệp sẽ được khóa lại và bạn không thể sửa tiếp — kiểm tra kỹ trước khi bấm.

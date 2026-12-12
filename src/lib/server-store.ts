@@ -231,6 +231,8 @@ export const ONLINE_EDITABLE_FIELDS: (keyof InvitationData)[] = [
   "accountName",
   "dressCode",
   "language",
+  "musicId",
+  "rsvpEnabled",
 ];
 
 export async function updateInvitation(
