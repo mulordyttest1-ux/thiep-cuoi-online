@@ -1,7 +1,8 @@
-# Nhật ký phát triển
+# Nhật ký phát triển — viết cho agent tiếp quản
 
-Ghi ngắn gọn mỗi đợt thay đổi lớn: làm gì, vì sao, đụng vào đâu.
-Nhật ký lộ trình đầy đủ (kinh doanh + vận hành) nằm ngoài repo.
+Đọc `AGENTS.md` ở gốc repo trước file này. Mỗi đợt thay đổi thêm một mục mới
+lên trên cùng theo mẫu trong `AGENTS.md`: vấn đề, đã làm (file + lý do), kiểm
+chứng, chưa làm/rủi ro, bước tiếp theo. Không ghi bí mật hay dữ liệu khách thật.
 
 ## 12/12/2026 — P0: luồng thiệp online cho khách trên điện thoại
 
