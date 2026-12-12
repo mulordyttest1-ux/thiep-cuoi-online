@@ -20,6 +20,10 @@ const buckets = new Map<string, Bucket>();
 function limitFor(pathname: string, method: string): number {
   if (pathname === "/api/admin/verify") return 10; // chống dò mã quản trị
   if (pathname === "/api/webhooks/sepay") return 120; // SePay gọi lại khi lỗi
+  // Mốc phễu + RSVP: khách thật chỉ gọi vài lần (8 bước phễu, 1–2 lần
+  // RSVP), 60/phút/IP/thiệp vẫn rộng cho cả nhóm khách chung Wi-Fi tiệc
+  // cưới mà chặn được vòng lặp ghi DB / lấp trần RSVP từ một IP.
+  if (method !== "GET" && /^\/api\/invitations\/[^/]+\/(events|rsvp)$/.test(pathname)) return 60;
   if (method !== "GET") return 300; // gồm tạo link khách hàng loạt
   return 600;
 }
@@ -39,7 +43,10 @@ export function middleware(req: NextRequest) {
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     req.headers.get("x-real-ip") ||
     "unknown";
-  const key = `${ip}:${pathname.split("/").slice(0, 4).join("/")}:${req.method}`;
+  // events/rsvp đếm riêng theo route: nếu gộp chung xô với save/chat của
+  // cùng thiệp, khách sửa nhiều lần sẽ làm mốc phễu/RSVP bị 429 oan.
+  const routeSuffix = /^\/api\/invitations\/[^/]+\/(events|rsvp)$/.exec(pathname)?.[1];
+  const key = `${ip}:${pathname.split("/").slice(0, 4).join("/")}${routeSuffix ? `/${routeSuffix}` : ""}:${req.method}`;
   const now = Date.now();
   const bucket = buckets.get(key);
   if (!bucket || bucket.resetAt <= now) {

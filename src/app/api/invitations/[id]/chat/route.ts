@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getInvitation, updateInvitation } from "@/lib/server-store";
 import { isAdminRequest } from "@/lib/server-auth";
 import type { ChatMessage } from "@/lib/access";
+import { trimChatPreservingRsvp } from "@/lib/rsvp";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -12,7 +13,9 @@ export const runtime = "nodejs";
  *  - Khách gửi: đúng editToken, from="khach" (mở được cả khi đã chốt in,
  *    để khách còn hỏi sau khi chốt; chỉ chặn khi thiệp không tồn tại).
  *  - Nancy trả lời: token admin, from="nancy" (từ trang Quản lý).
- *  Tối đa 2000 ký tự / tin, tối đa 500 tin / thiệp.
+ *  Tối đa 2000 ký tự / tin, giữ 400 tin chat gần nhất / thiệp.
+ *  Dòng RSVP (from "rsvp", lưu chung messages) KHÔNG bị cắt theo chat —
+ *  trimChatPreservingRsvp giữ nguyên mọi RSVP, chỉ cắt tin chat thường.
  */
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -31,7 +34,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const msg: ChatMessage = { from: asCustomer ? "khach" : "nancy", text, at: new Date().toISOString() };
     const updated = await updateInvitation(id, (r) => ({
       ...r,
-      chat: [...(r.chat ?? []), msg].slice(-500),
+      chat: trimChatPreservingRsvp([...(r.chat ?? []), msg], 400),
       updatedAt: new Date().toISOString(),
     }));
     return NextResponse.json({ ok: true, message: msg, count: updated?.chat?.length ?? 0 });

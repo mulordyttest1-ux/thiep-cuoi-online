@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Guest, InvitationData } from "@/lib/types";
 import type { ChatMessage, HistoryEntry, ManualListItem } from "@/lib/access";
 import { buildCepMetadataJson, buildCepPlainText, buildCepTextBlock } from "@/lib/cep";
+import { FUNNEL_STEP_LABEL, funnelStepsOf } from "@/lib/funnel";
 import { newId } from "@/lib/types";
 import {
   clearDemoGuests,
@@ -172,6 +173,13 @@ export default function ManagePage() {
       plain: buildCepPlainText(serverRecord.data),
     };
   }, [serverRecord]);
+
+  // Mốc phễu (history kind "phễu") và RSVP (chat from "rsvp") lưu chung
+  // cột với lịch sử sửa/chat — lọc ra khỏi hai danh sách hiển thị, phễu
+  // hiện riêng thành dòng tóm tắt gọn trong chi tiết bản ghi.
+  const visibleChat = (serverRecord?.chat ?? []).filter((m) => m.from !== "rsvp");
+  const visibleHistory = (serverRecord?.history ?? []).filter((h) => h.kind !== "phễu");
+  const funnelMarks = funnelStepsOf(serverRecord?.history);
 
   // Link khách (?t=) của thiệp đang mở — lấy từ bảng duyệt (list đã trả
   // sẵn customerEditUrl), để nút "Sao chép link khách" trong chi tiết dùng.
@@ -600,6 +608,14 @@ export default function ManagePage() {
                 ? <>Khách đã chốt lúc {fmtTime(serverRecord.customerConfirmedAt)}</>
                 : "Khách chưa chốt"}
             </p>
+            {funnelMarks.length > 0 && (
+              <p className="text-sm text-[#5a4a48]">
+                <span className="font-semibold text-[#7a1f2b]">Phễu khách:</span>{" "}
+                {funnelMarks
+                  .map((m) => `${FUNNEL_STEP_LABEL[m.step]} ${fmtTime(m.at)}`)
+                  .join(" → ")}
+              </p>
+            )}
             {/* Đổi trạng thái duyệt: chỉ hiện nút hợp lệ với trạng thái hiện tại. */}
             <div className="mt-3 flex flex-wrap gap-2">
               {(serverRecord.status === "confirmed" || serverRecord.status === "locked_for_print") && (
@@ -713,10 +729,10 @@ export default function ManagePage() {
             <div>
               <h3 className="font-semibold text-[#7a1f2b]">Chat với khách</h3>
               <div className="mt-2 space-y-2">
-                {serverRecord.chat.length === 0 && (
+                {visibleChat.length === 0 && (
                   <p className="rounded-xl bg-[#fdf8f1] px-3 py-2 text-sm text-[#7a6a68]">Chưa có tin nhắn nào.</p>
                 )}
-                {serverRecord.chat.map((m, i) => (
+                {visibleChat.map((m, i) => (
                   <div key={`${m.at}-${i}`} className={`flex ${m.from === "nancy" ? "justify-end" : "justify-start"}`}>
                     <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${m.from === "nancy" ? "bg-[#7a1f2b] text-white" : "bg-[#f3e8d8] text-[#3d2b29]"}`}>
                       <p className="whitespace-pre-line">{m.text}</p>
@@ -749,11 +765,11 @@ export default function ManagePage() {
             </div>
             <div>
               <h3 className="font-semibold text-[#7a1f2b]">Lịch sử sửa của khách (mới nhất trước)</h3>
-              {serverRecord.history.length === 0 ? (
+              {visibleHistory.length === 0 ? (
                 <p className="mt-2 text-sm text-[#7a6a68]">Chưa có lần sửa nào được ghi.</p>
               ) : (
                 <ul className="mt-2 space-y-2">
-                  {serverRecord.history.map((h, i) => (
+                  {visibleHistory.map((h, i) => (
                     <li key={`${h.at}-${i}`} className="rounded-xl bg-[#fdf8f1] px-3 py-2 text-sm">
                       <span className="font-semibold">{h.label}</span>{" "}
                       <span className="rounded-full bg-[#f3e8d8] px-2 py-0.5 text-xs">{h.kind}</span>{" "}

@@ -94,18 +94,27 @@ export interface ReconcileEntry {
 }
 
 /** Một tin nhắn trong khung chat theo từng thiệp (khách ↔ Nancy).
- *  Chữ thường, không realtime — xem khi mở trang / tải lại. */
+ *  Chữ thường, không realtime — xem khi mở trang / tải lại.
+ *  from "rsvp": KHÔNG phải tin chat — là xác nhận tham dự của khách mời,
+ *  text là JSON {guestName, attending, partySize, note} (xem lib/rsvp.ts).
+ *  Lưu chung cột messages để khỏi đổi schema; mọi nơi hiện chat phải lọc
+ *  bỏ from "rsvp", và cắt chat không được làm mất các dòng này. */
 export interface ChatMessage {
-  from: "khach" | "nancy";
+  from: "khach" | "nancy" | "rsvp";
   text: string;
   at: string; // ISO
 }
 
 /** Một dòng lịch sử sửa của khách — ghi khi khách bấm Xong trong box sửa.
  *  kind "dữ liệu": trường có khóa CEP, chảy về ghost text.
- *  kind "câu mẫu": câu mẫu cố định, KHÔNG vào ghost text (xem manualList). */
+ *  kind "câu mẫu": câu mẫu cố định, KHÔNG vào ghost text (xem manualList).
+ *  kind "phễu": mốc đo phễu khách (mở link → chốt in → … → gửi khách đầu
+ *  tiên), label = newValue = mã bước, oldValue = "" (xem lib/funnel.ts).
+ *  Lưu chung cột history để khỏi đổi schema; nơi hiện lịch sử sửa phải
+ *  lọc bỏ kind "phễu", ghost text không bao giờ đọc history nên không
+ *  bị ảnh hưởng. */
 export interface HistoryEntry {
-  kind: "dữ liệu" | "câu mẫu";
+  kind: "dữ liệu" | "câu mẫu" | "phễu";
   label: string;
   oldValue: string;
   newValue: string;
