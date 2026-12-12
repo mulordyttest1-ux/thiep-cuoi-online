@@ -10,7 +10,7 @@ import { ONLINE_PRICE_VND, formatVnd } from "@/lib/payment";
 import { compressImage } from "@/lib/image";
 import { isPrintConfirmed, type InvitationStatus } from "@/lib/access";
 
-const inputCls = "w-full rounded-xl border px-3 py-2";
+const inputCls = "w-full rounded-xl border px-3 py-2.5 text-base";
 
 type PayInfo = {
   amountText: string;

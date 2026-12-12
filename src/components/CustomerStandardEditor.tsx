@@ -49,8 +49,9 @@ import {
 } from "@/lib/svg-template";
 import type { InvitationData, StdEditField } from "@/lib/types";
 import PrintFormPreview from "./PrintFormPreview";
+import CustomerOnlineWizard from "./CustomerOnlineWizard";
 
-const inputCls = "w-full rounded-xl border px-3 py-2";
+const inputCls = "w-full rounded-xl border px-3 py-2.5 text-base";
 
 /** Chip chọn nhanh + mục "Khác" nhập tay (lấy ý từ SvgViewer). */
 function ChipOptions({
@@ -620,7 +621,7 @@ export default function CustomerStandardEditor({
           {selField === "ceremonyType" && (
             <div className="mt-3">
               <ChipOptions options={CEREMONY_TYPE_OPTIONS} value={selValue} onPick={(v) => setFieldValue("ceremonyType", v)} />
-              <p className="mt-2 text-xs text-[#7a6a68]">Đổi loại lễ sẽ đổi bên chủ tiệc theo luật CEP (Vu Quy → nhà gái đứng trước).</p>
+              <p className="mt-2 text-xs text-[#7a6a68]">Đổi loại lễ sẽ tự đổi bên chủ tiệc đứng trước (Vu Quy → nhà gái đứng trước).</p>
             </div>
           )}
 
@@ -858,6 +859,29 @@ export default function CustomerStandardEditor({
         )}
         {notice && <p className="mt-3 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-800" role="status">{notice}</p>}
       </div>
+
+      {/* Thiệp online cho khách (luồng điện thoại chọn-thay-vì-nghĩ):
+          hiện ngay trong trang khách để khách tự xem mẫu, chọn ảnh,
+          dán danh sách khách và thanh toán — không còn nằm riêng ở
+          trang làm việc của Thiết kế nữa. Lựa chọn online không đụng
+          nội dung in; link không máy chủ thì lưu trên máy này. */}
+      <CustomerOnlineWizard
+        invitationId={invitationId}
+        editToken={editToken}
+        data={data}
+        printConfirmed={confirmed}
+        onPatch={(patch) => {
+          setData((prev) => ({ ...prev, ...patch }));
+          if (!serverMode) {
+            saveCustomerSnapshot(
+              invitationId,
+              originalData ?? dataRef.current,
+              { ...dataRef.current, ...patch },
+              customTextsRef.current
+            );
+          }
+        }}
+      />
 
       {/* Chat với Thiết kế — chỉ có trên link máy chủ (?t=): link ?d= không
           lưu được tin nhắn nên không hiện khung chat, để khách khỏi thấy
