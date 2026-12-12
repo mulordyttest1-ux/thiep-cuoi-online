@@ -225,6 +225,10 @@ function CardInner() {
       data={data}
       guestName={guestName}
       serverMode={serverMode}
+      invitationId={id}
+      // Chỉ link khách chính thức (máy chủ đã xác thực token + đã trả
+      // tiền) mới có RSVP — link ?d=/demo không gửi xác nhận được.
+      guestToken={serverMode ? search.get("gt") ?? undefined : undefined}
       effectsOverride={fxOverride}
       textEffectOverride={textEffectOverride}
       slideStyleOverride={slideStyleOverride}

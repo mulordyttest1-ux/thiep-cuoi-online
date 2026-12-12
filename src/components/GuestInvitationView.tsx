@@ -14,7 +14,7 @@
 // kiểm tra trạng thái máy chủ: các chốt chặn đó ở lại trang /thiep/[id].
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
@@ -28,11 +28,282 @@ import type { SlideStyleId } from "@/lib/slide-styles";
 import { vietQrUrl } from "@/lib/store";
 import { isBlockVisible } from "@/lib/blocks";
 import InvitationPreview, { type SensitiveField } from "@/components/InvitationPreview";
+import type { TemplatePalette } from "@/lib/templates";
+import { getMusicTrack, isMusicPlayable } from "@/lib/music";
+
+// Trường P1 (nhạc nền + RSVP) đang được thêm vào InvitationData ở đợt
+// song song — khai báo mở rộng tại chỗ để file này biên dịch được cả khi
+// trường chưa có trong types.ts. Khi types.ts đã có, hai khai báo trùng
+// khớp nhau nên không xung đột.
+type GuestExtras = { musicId?: string; rsvpEnabled?: boolean };
+
+// ---------------------------------------------------------------------------
+// RSVP — khách mời xác nhận tham dự ngay trên trang thiệp.
+// Chỉ hiện khi trang khách có link khách chính thức (guestToken) và cô dâu
+// chú rể không tắt RSVP (rsvpEnabled !== false). Khách chỉ CHỌN giữa các
+// phương án đúng sẵn: 3 nút lớn, bộ đếm số người bấm +/−, ghi chú ngắn tùy
+// chọn — không phải nghĩ cách điền.
+// ---------------------------------------------------------------------------
+
+type Attending = "yes" | "maybe" | "no";
+
+interface RsvpAnswer {
+  guestName: string;
+  attending: Attending;
+  partySize: number;
+  note: string;
+}
+
+const ATTENDING_OPTIONS: { value: Attending; label: string }[] = [
+  { value: "yes", label: "Tham dự" },
+  { value: "maybe", label: "Chưa chắc" },
+  { value: "no", label: "Không tham dự" },
+];
+
+function rsvpStorageKey(invitationId: string, guestName?: string): string {
+  // Theo thiệp + tên khách trên link — mở lại cùng link thì thấy lại câu
+  // trả lời của mình. Không đưa token vào khóa lưu trữ.
+  return `chungdoi-rsvp:${invitationId}:${(guestName ?? "").trim().toLowerCase() || "khach"}`;
+}
+
+function RsvpCard({
+  invitationId,
+  guestToken,
+  guestName,
+  palette,
+}: {
+  invitationId: string;
+  guestToken: string;
+  guestName?: string;
+  palette: TemplatePalette;
+}) {
+  const [name, setName] = useState(guestName ?? "");
+  const [attending, setAttending] = useState<Attending | null>(null);
+  const [partySize, setPartySize] = useState(1);
+  const [note, setNote] = useState("");
+  const [phase, setPhase] = useState<"form" | "sending" | "done">("form");
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<RsvpAnswer | null>(null);
+
+  // Mở lại link: nếu máy này đã trả lời thì hiện lại đúng lựa chọn đó,
+  // kèm nút đổi ý — khách không phải điền lại từ đầu.
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(rsvpStorageKey(invitationId, guestName));
+      if (!raw) return;
+      const prev = JSON.parse(raw) as Partial<RsvpAnswer>;
+      if (prev.attending !== "yes" && prev.attending !== "maybe" && prev.attending !== "no") return;
+      const answer: RsvpAnswer = {
+        guestName: typeof prev.guestName === "string" && prev.guestName ? prev.guestName : guestName ?? "",
+        attending: prev.attending,
+        partySize: Math.min(10, Math.max(1, Math.floor(Number(prev.partySize) || 1))),
+        note: typeof prev.note === "string" ? prev.note : "",
+      };
+      setSaved(answer);
+      setName(answer.guestName);
+      setAttending(answer.attending);
+      setPartySize(answer.partySize);
+      setNote(answer.note);
+      setPhase("done");
+    } catch {
+      // Dữ liệu lưu cũ hỏng / trình duyệt chặn lưu trữ: cứ hiện form trống.
+    }
+  }, [invitationId, guestName]);
+
+  const submit = async () => {
+    if (!attending || phase === "sending") return;
+    const answer: RsvpAnswer = {
+      guestName: name.trim() || (guestName ?? "").trim(),
+      attending,
+      partySize: attending === "no" ? 1 : partySize,
+      note: note.trim(),
+    };
+    setPhase("sending");
+    setError(null);
+    try {
+      const res = await fetch(`/api/invitations/${encodeURIComponent(invitationId)}/rsvp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gt: guestToken, ...answer }),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+      if (!res.ok || json?.ok === false) throw new Error("rsvp_failed");
+      setSaved(answer);
+      setPhase("done");
+      try {
+        window.localStorage.setItem(rsvpStorageKey(invitationId, guestName), JSON.stringify(answer));
+      } catch {
+        // Không lưu được trên máy này cũng không sao — máy chủ đã nhận.
+      }
+    } catch {
+      setPhase("form");
+      setError("Chưa gửi được xác nhận. Bạn kiểm tra mạng rồi bấm gửi lại nhé.");
+    }
+  };
+
+  const cardStyle: React.CSSProperties = {
+    background: palette.card,
+    borderColor: `${palette.gold}66`,
+    color: palette.text,
+  };
+
+  if (phase === "done" && saved) {
+    const thanks =
+      saved.attending === "yes"
+        ? "Cảm ơn bạn! Cô dâu chú rể rất mong được đón bạn trong ngày vui."
+        : saved.attending === "maybe"
+          ? "Cảm ơn bạn đã phản hồi! Khi chắc chắn hơn, bạn quay lại đây đổi câu trả lời cũng được nhé."
+          : "Cảm ơn bạn đã phản hồi. Cô dâu chú rể sẽ rất nhớ bạn trong ngày vui.";
+    return (
+      <section className="mt-10 rounded-3xl border p-6 text-center shadow-sm sm:p-8" style={cardStyle} aria-labelledby="rsvp-title">
+        <p aria-hidden="true" className="text-2xl" style={{ color: palette.gold }}>♥</p>
+        <h2 id="rsvp-title" className="mt-2 font-display text-2xl font-bold" style={{ color: palette.accent }}>
+          Đã nhận xác nhận của bạn
+        </h2>
+        <p className="mx-auto mt-2 max-w-md text-base leading-relaxed">{thanks}</p>
+        <p className="mt-3 text-sm" style={{ color: palette.muted }}>
+          {saved.guestName ? `${saved.guestName} • ` : ""}
+          {ATTENDING_OPTIONS.find((o) => o.value === saved.attending)?.label}
+          {saved.attending !== "no" ? ` • ${saved.partySize} người` : ""}
+        </p>
+        <button
+          type="button"
+          onClick={() => setPhase("form")}
+          className="mt-5 min-h-[48px] rounded-full border-2 px-6 py-3 text-base font-semibold"
+          style={{ borderColor: palette.accent, color: palette.accent }}
+        >
+          Thay đổi câu trả lời
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mt-10 rounded-3xl border p-6 shadow-sm sm:p-8" style={cardStyle} aria-labelledby="rsvp-title">
+      <div className="text-center">
+        <p aria-hidden="true" className="text-2xl" style={{ color: palette.gold }}>♥</p>
+        <h2 id="rsvp-title" className="mt-2 font-display text-2xl font-bold" style={{ color: palette.accent }}>
+          Xác nhận tham dự
+        </h2>
+        <p className="mx-auto mt-2 max-w-md text-base leading-relaxed" style={{ color: palette.muted }}>
+          Bạn dành chút thời gian cho cô dâu chú rể biết nhé — chỉ cần chạm chọn bên dưới.
+        </p>
+      </div>
+
+      <label className="mt-6 block">
+        <span className="text-sm font-semibold" style={{ color: palette.muted }}>Tên của bạn</span>
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={80}
+          autoComplete="name"
+          placeholder="Tên khách mời"
+          className="mt-1 min-h-[52px] w-full rounded-2xl border bg-white px-4 py-3 text-base outline-none"
+          style={{ borderColor: `${palette.gold}88`, color: palette.text }}
+        />
+      </label>
+
+      <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" role="radiogroup" aria-label="Bạn có tham dự không?">
+        {ATTENDING_OPTIONS.map((opt) => {
+          const active = attending === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setAttending(opt.value)}
+              className="min-h-[56px] rounded-2xl border-2 px-2 py-3 text-base font-semibold transition-colors"
+              style={
+                active
+                  ? { background: palette.accent, borderColor: palette.accent, color: "#fff" }
+                  : { background: "transparent", borderColor: `${palette.gold}88`, color: palette.text }
+              }
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {attending !== "no" && (
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <span className="text-base font-semibold">Số người tham dự</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Giảm số người"
+              disabled={partySize <= 1}
+              onClick={() => setPartySize((n) => Math.max(1, n - 1))}
+              className="flex h-12 w-12 items-center justify-center rounded-full border-2 text-2xl font-semibold disabled:opacity-30"
+              style={{ borderColor: `${palette.gold}88`, color: palette.accent }}
+            >
+              −
+            </button>
+            <span className="w-10 text-center text-xl font-bold" aria-live="polite" aria-label={`${partySize} người`}>
+              {partySize}
+            </span>
+            <button
+              type="button"
+              aria-label="Tăng số người"
+              disabled={partySize >= 10}
+              onClick={() => setPartySize((n) => Math.min(10, n + 1))}
+              className="flex h-12 w-12 items-center justify-center rounded-full border-2 text-2xl font-semibold disabled:opacity-30"
+              style={{ borderColor: `${palette.gold}88`, color: palette.accent }}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
+      {attending !== "no" && (
+        <p className="-mt-1 text-sm" style={{ color: palette.muted }}>Tính cả bạn, tối đa 10 người.</p>
+      )}
+
+      <label className="mt-5 block">
+        <span className="text-sm font-semibold" style={{ color: palette.muted }}>
+          Lời nhắn cho cô dâu chú rể <span className="font-normal">(không bắt buộc)</span>
+        </span>
+        <textarea
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          maxLength={200}
+          rows={2}
+          placeholder="Ví dụ: mình ăn chay, hoặc chúc mừng hai bạn…"
+          className="mt-1 w-full resize-none rounded-2xl border bg-white px-4 py-3 text-base outline-none"
+          style={{ borderColor: `${palette.gold}88`, color: palette.text }}
+        />
+      </label>
+
+      {error && (
+        <p role="alert" className="mt-4 rounded-2xl px-4 py-3 text-center text-base" style={{ background: `${palette.gold}22`, color: palette.text }}>
+          {error}
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={submit}
+        disabled={!attending || !name.trim() || phase === "sending"}
+        className="mt-6 min-h-[56px] w-full rounded-full px-6 py-4 text-base font-bold text-white shadow-sm transition-opacity disabled:opacity-40"
+        style={{ background: palette.accent }}
+      >
+        {phase === "sending"
+          ? "Đang gửi…"
+          : !attending
+            ? "Chọn một mục ở trên để gửi"
+            : !name.trim()
+              ? "Nhập tên của bạn để gửi"
+              : "Gửi xác nhận"}
+      </button>
+    </section>
+  );
+}
 
 export default function GuestInvitationView({
   data,
   guestName,
-  serverMode,
   effectsOverride,
   blurred,
   revealedField,
@@ -47,10 +318,20 @@ export default function GuestInvitationView({
   textEffectOverride,
   slideStyleOverride,
   photosOverride,
+  invitationId,
+  guestToken,
 }: {
   data: InvitationData;
   guestName?: string;
-  /** Trang khách chính thức (đã trả tiền / máy chủ) hay link tự tạo. */
+  /** Id thiệp trên máy chủ — cần cho RSVP. Không truyền (demo/wizard) =
+   *  không hiện thẻ xác nhận tham dự. */
+  invitationId?: string;
+  /** Token link khách chính thức (?gt=) — có token mới hiện RSVP và mới
+   *  gửi được xác nhận. Không hiện token ra mặt khách. */
+  guestToken?: string;
+  /** Trang khách chính thức (đã trả tiền / máy chủ) hay link tự tạo.
+   *  Giữ trong giao diện props cho nơi gọi; phần hiển thị không còn phân
+   *  biệt (dòng ghi nguồn Chung Đôi hiện như nhau). */
   serverMode?: boolean;
   /** Ghi đè bộ hiệu ứng của mẫu (vd ?fx= để thử biến thể khác — chỉ để
    *  thử, không đổi dữ liệu thiệp). Không truyền = preset của mẫu. */
@@ -120,7 +401,111 @@ export default function GuestInvitationView({
     return () => io.disconnect();
   }, [introDone, data?.templateId]);
   const fx = effectsOverride ?? getTemplateEffects(data.templateId);
+  const palette = getTemplate(data.templateId).palette;
+  const extras = data as InvitationData & GuestExtras;
+
+  // Nhạc nền: chỉ phát sau tương tác đầu tiên của khách (chạm mở bìa /
+  // bấm "Xem thiệp") — không tự phát trước đó. Danh sách nhạc ở
+  // src/lib/music.ts; bài chưa có URL thật thì không hiện nút nhạc, trang
+  // thiệp không bao giờ vỡ vì nhạc. Chế độ sửa (editable) không phát để
+  // không chen vào lúc cô dâu chú rể đang sửa nội dung.
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const musicStartedRef = useRef(false);
+  const [musicUrl, setMusicUrl] = useState<string | null>(null);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  // Đã chạm mở thiệp (đã thử phát nhạc) thì hiện nút tắt/bật — kể cả khi
+  // trình duyệt chặn lần phát đầu, khách vẫn bấm nút để bật tay được.
+  const [musicAttempted, setMusicAttempted] = useState(false);
+  const musicId = editable ? undefined : extras.musicId;
+  useEffect(() => {
+    musicStartedRef.current = false;
+    setMusicPlaying(false);
+    setMusicAttempted(false);
+    setMusicUrl(null);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (!musicId) return;
+    // Bài chưa có URL thật (chưa có file nhạc có giấy phép) thì không
+    // hiện nút nhạc — thiệp im lặng như thiệp giấy, không lỗi gì.
+    const track = getMusicTrack(musicId);
+    if (isMusicPlayable(track)) setMusicUrl(track!.url);
+  }, [musicId]);
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+      audioRef.current = null;
+    },
+    []
+  );
+  const startMusic = useCallback(() => {
+    if (!musicUrl || musicStartedRef.current) return;
+    musicStartedRef.current = true;
+    setMusicAttempted(true);
+    try {
+      const audio = new Audio(musicUrl);
+      audio.loop = true;
+      audio.volume = 0.5;
+      audioRef.current = audio;
+      audio
+        .play()
+        .then(() => setMusicPlaying(true))
+        .catch(() => {
+          // Trình duyệt chặn phát: im lặng, khách bấm nút nhạc để bật.
+          musicStartedRef.current = false;
+          setMusicPlaying(false);
+        });
+    } catch {
+      musicStartedRef.current = false;
+    }
+  }, [musicUrl]);
+  const toggleMusic = () => {
+    const audio = audioRef.current;
+    if (audio && musicPlaying) {
+      audio.pause();
+      setMusicPlaying(false);
+      return;
+    }
+    if (audio) {
+      audio
+        .play()
+        .then(() => setMusicPlaying(true))
+        .catch(() => setMusicPlaying(false));
+      return;
+    }
+    startMusic();
+  };
+  // Nút nhạc nổi nhỏ, theo màu mẫu — chỉ hiện khi thiệp có nhạc và khách
+  // đã chạm mở thiệp (trước đó không có gì để tắt).
+  const musicBtn = musicUrl && musicAttempted ? (
+    <button
+      type="button"
+      onClick={toggleMusic}
+      aria-label={musicPlaying ? "Tắt nhạc nền" : "Bật nhạc nền"}
+      aria-pressed={musicPlaying}
+      className="fixed bottom-5 right-5 z-[60] flex h-12 w-12 items-center justify-center rounded-full text-white shadow-lg"
+      style={{ background: palette.accent }}
+    >
+      {musicPlaying ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M9 18V6l10-2v11.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="6.5" cy="18" r="2.5" fill="currentColor" />
+          <circle cx="16.5" cy="15.5" r="2.5" fill="currentColor" />
+        </svg>
+      ) : (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M9 18V6l10-2v11.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" opacity="0.55" />
+          <circle cx="6.5" cy="18" r="2.5" fill="currentColor" opacity="0.55" />
+          <circle cx="16.5" cy="15.5" r="2.5" fill="currentColor" opacity="0.55" />
+          <path d="M4 4l16 16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      )}
+    </button>
+  ) : null;
+
   const handleEnter = () => {
+    startMusic();
     if (reduce) {
       setIntroDone(true);
       return;
@@ -205,11 +590,17 @@ export default function GuestInvitationView({
       <>
         {backBtn}
         {burstOverlay}
-        {!coverDone ? (
-          <IntroCover data={data} fx={fx} onDone={() => setCoverDone(true)} />
-        ) : (
-          <Slideshow data={data} fx={fx} blurred={blurred} guestName={guestName} onEnter={handleEnter} textEffect={textEffectOverride} photos={photosOverride} />
-        )}
+        {musicBtn}
+        {/* Chạm đầu tiên = mở phong bì: nhạc bắt đầu từ cú chạm này
+            (tương tác thật nên trình duyệt cho phát). Bìa tự chuyển theo
+            giờ mà khách chưa chạm thì nhạc vẫn chờ, không tự phát. */}
+        <div onPointerDownCapture={startMusic} onKeyDownCapture={startMusic}>
+          {!coverDone ? (
+            <IntroCover data={data} fx={fx} onDone={() => setCoverDone(true)} />
+          ) : (
+            <Slideshow data={data} fx={fx} blurred={blurred} guestName={guestName} onEnter={handleEnter} textEffect={textEffectOverride} photos={photosOverride} />
+          )}
+        </div>
         {/* Hạt phim (C9): vân nhiễu phủ mờ lên toàn trang intro, như giấy
             ảnh cũ — vân tĩnh nên hiện cả khi giảm chuyển động. */}
         {fx.cinema?.grain !== false && (
@@ -269,15 +660,31 @@ export default function GuestInvitationView({
         </section>
       )}
 
-      <p className="mt-10 text-center text-xs text-[#7a6a68]">
-        {serverMode ? (
-          <>Thiệp online chính thức • Thiệp Đôi.</>
-        ) : (
-          <>Thiệp được tạo bằng Thiệp Đôi.{" "}<Link href="/" className="underline">Tạo thiệp của riêng bạn</Link></>
-        )}
-      </p>
+      {/* Xác nhận tham dự — gần cuối thiệp, chỉ trên link khách chính
+          thức và khi cô dâu chú rể không tắt RSVP. */}
+      {invitationId && guestToken && !editable && !blurred && extras.rsvpEnabled !== false && (
+        <RsvpCard invitationId={invitationId} guestToken={guestToken} guestName={guestName} palette={palette} />
+      )}
+
+      {/* Dòng ghi nguồn + vòng lặp giới thiệu: nhỏ, theo màu mẫu, nằm
+          cuối thiệp như chữ ký nhà in trên thiệp giấy — không phải banner
+          quảng cáo, không nhấp nháy, không chen vào thiệp của đôi uyên ương. */}
+      <footer className="mt-12 pb-16 text-center">
+        <p aria-hidden="true" className="text-sm tracking-[0.5em]" style={{ color: palette.gold }}>❦</p>
+        <p className="mt-3 text-sm" style={{ color: palette.muted }}>
+          Thiệp online bởi <span className="font-semibold" style={{ color: palette.accent }}>Chung Đôi</span>
+        </p>
+        <Link
+          href="/"
+          className="mt-2 inline-block min-h-[44px] rounded-full border px-5 py-2.5 text-sm font-semibold"
+          style={{ borderColor: `${palette.gold}88`, color: palette.accent }}
+        >
+          Tạo thiệp của bạn
+        </Link>
+      </footer>
       </div>
     </SmoothScroll>
+    {musicBtn}
     {fx.cinema?.grain !== false && (
       <div aria-hidden="true" className="film-grain pointer-events-none fixed inset-0 z-[45]" />
     )}
