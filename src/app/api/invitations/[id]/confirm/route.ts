@@ -3,6 +3,7 @@ import { getInvitation, updateInvitation } from "@/lib/server-store";
 import { buildCepMetadataJson, buildCepPlainText, buildCepTextBlock } from "@/lib/cep";
 import { canEdit, confirmRecord } from "@/lib/access";
 import { notifyOwner } from "@/lib/notify";
+import { recordFunnelStep } from "@/lib/funnel";
 import type { ManualListItem } from "@/lib/access";
 import type { InvitationData } from "@/lib/types";
 
@@ -49,7 +50,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const manualList = body.manualList ?? rec.manualList ?? [];
     const confirmedAt = new Date().toISOString();
     await updateInvitation(id, (r) => ({
-      ...confirmRecord({ ...r, data, customTexts, editedFields, manualList }, new Date(confirmedAt)),
+      ...recordFunnelStep(confirmRecord({ ...r, data, customTexts, editedFields, manualList }, new Date(confirmedAt)), "print_lock").rec,
     }));
     // Thông báo cho Nancy — ĐỢI gửi xong rồi mới trả response: trước đây
     // fire-and-forget nên trên Vercel serverless hàm có thể đóng băng ngay

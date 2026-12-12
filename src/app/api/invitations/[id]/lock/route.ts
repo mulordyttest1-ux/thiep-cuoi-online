@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getInvitation, updateInvitation } from "@/lib/server-store";
+import { recordFunnelStep } from "@/lib/funnel";
 import { isAdminRequest, originOf } from "@/lib/server-auth";
 import { lockRecord, STATUS_LABEL } from "@/lib/access";
 import { formatVnd, ONLINE_PRICE_VND } from "@/lib/payment";
@@ -21,7 +22,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   if (rec.status === "locked_for_print" || rec.status === "confirmed" || rec.status === "reviewed" || rec.status === "printed") {
     return NextResponse.json({ ok: false, error: "Thiệp đã chốt in rồi — xem trạng thái trong bảng duyệt." }, { status: 400 });
   }
-  const updated = await updateInvitation(id, (r) => lockRecord(r));
+  const updated = await updateInvitation(id, (r) => recordFunnelStep(lockRecord(r), "print_lock").rec);
   const origin = originOf(req);
   return NextResponse.json({
     ok: true,

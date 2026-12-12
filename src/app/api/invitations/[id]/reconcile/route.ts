@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getInvitation, updateInvitation } from "@/lib/server-store";
 import { isAdminRequest, originOf } from "@/lib/server-auth";
 import { appendReconcile, markPaid, premiumLinkFor } from "@/lib/access";
+import { recordFunnelStep } from "@/lib/funnel";
 import { ONLINE_PRICE_VND } from "@/lib/payment";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +42,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   }
   const templateId = (body.templateId ?? "").trim() || rec.data.templateId;
   const updated = await updateInvitation(id, (r) => {
-    const paid = markPaid(r, amount, ref, { templateId, memo: null });
+    const paid = recordFunnelStep(markPaid(r, amount, ref, { templateId, memo: null }), "payment").rec;
     return appendReconcile(paid, { at: new Date().toISOString(), ref, amount, reason });
   });
   console.log(`[reconcile] Nancy đối soát tay thiệp ${id}: ${amount}đ, ref=${ref}, lý do=${reason}`);

@@ -2,19 +2,11 @@
  * Nhạc nền thiệp online — danh sách NGẮN để khách CHỌN, không phải thư
  * viện để khách phải tìm/nghĩ (kim chỉ nam: chọn giữa phương án đúng sẵn).
  *
- * TODO (chưa có URL dùng được): chưa kiểm chứng được nguồn nhạc nào vừa
- * miễn phí bản quyền cho mục đích thương mại, vừa có URL ổn định lâu dài
- * (không hết hạn, không đổi link) để gắn thẳng vào thiệp khách trả tiền.
- * Vì vậy `url` để TRỐNG có chủ đích: giao diện hiện lựa chọn + tắt nút
- * nghe thử một cách nhẹ nhàng ("Nghe thử sắp có"), lựa chọn của khách vẫn
- * được lưu (musicId) để khi có file nhạc thật chỉ cần điền URL vào đây là
- * thiệp đã chọn tự có nhạc. TUYỆT ĐỐI không điền URL nhạc thương mại /
- * link nghe lậu / link CDN hết hạn vào đây.
- *
- * Khi bổ sung nhạc thật: chỉ dùng bản ghi có giấy phép rõ ràng (tự sản
- * xuất, mua giấy phép, hoặc thư viện royalty-free cho phép dùng thương
- * mại) và tự host file (vd Supabase Storage / public) để URL ổn định.
- * Điền `url` + ghi nguồn/giấy phép vào `licenseNote` trong cùng lần sửa.
+ * Nhạc tự sản xuất cho Chung Đôi (giai điệu gốc tổng hợp bằng máy,
+ * 12/12/2026), tự host trong public/music/ — không vướng bản quyền,
+ * URL ổn định. TUYỆT ĐỐI không điền URL nhạc thương mại / link nghe
+ * lậu / link CDN hết hạn vào đây. Thay nhạc thật sau này: chỉ dùng bản
+ * ghi có giấy phép rõ ràng, tự host, ghi nguồn vào licenseNote.
  */
 
 export interface MusicTrack {
@@ -30,11 +22,11 @@ export interface MusicTrack {
 }
 
 export const MUSIC_TRACKS: MusicTrack[] = [
-  { id: "piano-nhe-nhang", title: "Piano nhẹ nhàng", mood: "Dịu dàng, lãng mạn", url: "" },
-  { id: "dan-tranh-am-ap", title: "Đàn tranh ấm áp", mood: "Truyền thống, gần gũi", url: "" },
-  { id: "guitar-moc-mac", title: "Guitar mộc mạc", mood: "Trẻ trung, thân mật", url: "" },
-  { id: "nhac-khong-loi-sang", title: "Không lời tươi sáng", mood: "Vui tươi, rộn ràng", url: "" },
-  { id: "piano-trang-trong", title: "Piano trang trọng", mood: "Sang trọng, cổ điển", url: "" },
+  { id: "piano-nhe-nhang", title: "Piano nhẹ nhàng", mood: "Dịu dàng, lãng mạn", url: "/music/piano-nhe-nhang.mp3", licenseNote: "Giai điệu gốc tự sản xuất cho Chung Đôi, tự host" },
+  { id: "dan-tranh-am-ap", title: "Đàn tranh ấm áp", mood: "Truyền thống, gần gũi", url: "/music/dan-tranh-am-ap.mp3", licenseNote: "Giai điệu gốc tự sản xuất cho Chung Đôi, tự host" },
+  { id: "guitar-moc-mac", title: "Guitar mộc mạc", mood: "Trẻ trung, thân mật", url: "/music/guitar-moc-mac.mp3", licenseNote: "Giai điệu gốc tự sản xuất cho Chung Đôi, tự host" },
+  { id: "nhac-khong-loi-sang", title: "Không lời tươi sáng", mood: "Vui tươi, rộn ràng", url: "/music/nhac-khong-loi-sang.mp3", licenseNote: "Giai điệu gốc tự sản xuất cho Chung Đôi, tự host" },
+  { id: "piano-trang-trong", title: "Piano trang trọng", mood: "Sang trọng, cổ điển", url: "/music/piano-trang-trong.mp3", licenseNote: "Giai điệu gốc tự sản xuất cho Chung Đôi, tự host" },
 ];
 
 /** Bản nhạc khách đã chọn, hoặc null khi tắt nhạc / id không còn trong danh sách. */
@@ -45,5 +37,5 @@ export function getMusicTrack(musicId: string | undefined | null): MusicTrack | 
 
 /** Chỉ nghe thử / phát được khi đã có URL thật (xem TODO đầu file). */
 export function isMusicPlayable(track: MusicTrack | null | undefined): boolean {
-  return Boolean(track && /^https?:\/\//.test(track.url));
+  return Boolean(track && /^(https?:\/\/|\/)/.test(track.url));
 }

@@ -988,7 +988,7 @@ export default function CustomerStandardEditor({
           {chat.length === 0 && (
             <p className="rounded-xl bg-[#fdf8f1] px-3 py-2 text-sm text-[#7a6a68]">Chưa có tin nhắn nào.</p>
           )}
-          {chat.map((m, i) => (
+          {chat.filter((m) => m.from !== "rsvp").map((m, i) => (
             <div key={`${m.at}-${i}`} className={`flex ${m.from === "khach" ? "justify-end" : "justify-start"}`}>
               <div
                 className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${

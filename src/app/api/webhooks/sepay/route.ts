@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getInvitation, listInvitationIds, updateInvitation } from "@/lib/server-store";
 import { invitationIdFromMemo, ONLINE_PRICE_VND, parsePaymentMemo, SEPAY_WEBHOOK_SECRET, templateCodeFor, templateCodeFromMemo } from "@/lib/payment";
 import { markPaid, premiumLinkFor } from "@/lib/access";
+import { recordFunnelStep } from "@/lib/funnel";
 import { TEMPLATES } from "@/lib/templates";
 import { originOf } from "@/lib/server-auth";
 
@@ -84,7 +85,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, ignored: true, reason: `Mã mẫu ${memoTemplateCode} trong ${memo} không phải mẫu có thật.`, memo });
   }
   const updated = await updateInvitation(invitationId, (r) =>
-    markPaid(r, amount, ref || `manual-${Date.now()}`, { templateId: templateId ?? rec.data.templateId, memo })
+    recordFunnelStep(markPaid(r, amount, ref || `manual-${Date.now()}`, { templateId: templateId ?? rec.data.templateId, memo }), "payment").rec
   );
   console.log(`[sepay] Đã mở thiệp online ${invitationId} (mẫu ${templateId}): ${amount}đ, ref=${ref}, memo=${memo}`);
   return NextResponse.json({

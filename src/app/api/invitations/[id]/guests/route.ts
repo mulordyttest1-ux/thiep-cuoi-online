@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getInvitation, newToken, updateInvitation } from "@/lib/server-store";
 import { isAdminRequest, originOf } from "@/lib/server-auth";
+import { recordFunnelStep } from "@/lib/funnel";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,11 +32,12 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }, { status: 403 });
   }
   const token = rec.guestTokens[guestName] ?? newToken();
-  await updateInvitation(id, (r) => ({
-    ...r,
-    guestTokens: { ...r.guestTokens, [guestName]: token },
-    updatedAt: new Date().toISOString(),
-  }));
+  await updateInvitation(id, (r) =>
+    recordFunnelStep(
+      { ...r, guestTokens: { ...r.guestTokens, [guestName]: token }, updatedAt: new Date().toISOString() },
+      "create_guest_links"
+    ).rec
+  );
   const origin = originOf(req);
   return NextResponse.json({
     ok: true,
