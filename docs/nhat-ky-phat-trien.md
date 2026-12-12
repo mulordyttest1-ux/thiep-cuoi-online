@@ -4,6 +4,59 @@
 lên trên cùng theo mẫu trong `AGENTS.md`: vấn đề, đã làm (file + lý do), kiểm
 chứng, chưa làm/rủi ro, bước tiếp theo. Không ghi bí mật hay dữ liệu khách thật.
 
+## 12/12/2026 — P1: chạy hết danh sách chờ trong TASK.md
+
+**Vấn đề:** TASK.md còn 5 mục chờ (đo phễu, P1 ảnh/kiểm tra/RSVP/nhạc,
+SePay thật, tên miền/Cloudflare, mặt tiền hai + giới thiệu). Chủ repo
+yêu cầu chạy hết phần làm được ngay, vẫn luật một lần push.
+
+**Đã làm:**
+- Đo phễu 8 bước không đổi schema: mốc lưu HistoryEntry kind "phễu"
+  trong history jsonb sẵn có, máy chủ khử trùng lần đầu mỗi bước,
+  không lưu tên/token; bước thanh toán/chốt in/tạo link khách ghi
+  phía máy chủ (webhook/confirm/lock/guests), bước còn lại khách gửi
+  qua POST /events (đúng editToken). Quản lý hiện dòng phễu từng thiệp.
+- RSVP thật không đổi schema: lưu trong messages jsonb (from "rsvp",
+  text JSON), khách mời POST bằng gt (token chung hoặc token riêng),
+  chỉ khi paid_online, gửi lại cùng tên thì thay thế, trần 1000;
+  cặp đôi GET bằng editToken xem số lượng + danh sách. Chat/history
+  hiển thị đã lọc marker phễu/rsvp. SQL bảng riêng soạn sẵn trong
+  supabase/schema.sql dạng tùy chọn tương lai, KHÔNG cần chạy.
+- Ảnh: compressImage thêm cắt 4:5 tránh mặt — FaceDetector gốc trình
+  duyệt khi có, không thì lệch một phần ba trên; nén giữ nguyên.
+- Kiểm tra trước chốt: thẻ "Kiểm tra nhanh" — chặn chỉ khi thiếu
+  tên/ngày; cảnh báo vị thứ chưa dạng đầy đủ (chip chọn Út Nam/Út Nữ
+  theo phía), giờ sai thứ tự, thiếu địa điểm, chữ âm lịch viết tay
+  lệch ngày dương; khách bấm đã xem là chốt tiếp được.
+- Nhạc: 5 giai điệu gốc tổng hợp bằng máy, tự host public/music/
+  (không bản quyền), chọn + nghe thử 5 giây ở bước Tính năng, phát
+  khi khách mời chạm mở phong bì, nút tắt/bật nổi. RSVP bật/tắt
+  cùng chỗ. musicId/rsvpEnabled vào whitelist online.
+- Giới thiệu: dòng "Thiệp online bởi Chung Đôi" + nút tạo thiệp kín
+  đáo cuối trang khách mời. Mặt tiền hai: chưa làm, chờ số liệu phễu
+  (lý do + kế hoạch trong TASK.md).
+- Giới hạn tốc độ: events/rsvp 60/phút/IP/thiệp, bucket riêng.
+
+**Kiểm chứng:** typecheck sạch; build production thành công; lint
+không lỗi mới; test local server + dữ liệu seed: phễu ghi/khử trùng/
+bước rác 400/token sai 403; RSVP đúng gt, gt riêng, gửi lại thay thế,
+gt sai 403, chưa trả tiền 403, partySize/note rác 400, GET đếm đúng;
+webhook sai secret 401; payload >4MB 413; file nhạc 200. Môi trường
+này không chụp màn hình điện thoại được (Chromium bị chặn khởi động)
+— chưa kiểm chứng hình ảnh P1 ở 390×844, cần chủ repo xem trên điện
+thoại thật. Chưa kiểm chứng: SePay thật (env chưa cấu hình), FaceDetector
+trên máy khách thật, chất lượng 5 giai điệu tổng hợp theo gu khách.
+
+**Chưa làm / rủi ro:** SePay chờ chủ repo tạo tài khoản + điền env
+(bước chi tiết trong TASK.md); tên miền/Cloudflare chờ chọn tên miền
+(bước 15 phút đã soạn trong TASK.md); ghi đè đồng thời RSVP/phễu trên
+cùng thiệp có thể mất một bản ghi ở quy mô lớn (bảng riêng là đường
+nâng cấp); hai khách trùng tên trên link chung sẽ ghi đè RSVP của nhau.
+
+**Bước tiếp theo:** chủ repo (1) cấu hình SePay + giao dịch test thật
+100k, (2) chọn tên miền, (3) test điện thoại thật. Agent đọc phễu
+sau 2–4 tuần khách thật rồi mới quyết mặt tiền hai.
+
 ## 12/12/2026 — P0 đã deploy production, chờ test điện thoại thật
 
 **Vấn đề:** mục P0 dưới đây ghi "chưa push" vì lúc viết code máy chưa
